@@ -2134,6 +2134,24 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, oversizedSystemKeepsAllPrintedHead
     delete score;
 }
 
+TEST_F(Engraving_MeloStaffM8BandElisionTests, bottomHeaderRowFitsInsidePrintableBounds)
+{
+    MasterScore* score = ScoreRW::readScore(TWO_HAND);
+    ASSERT_TRUE(score);
+    score->style().set(Sid::pageHeight, 2.0);
+    score->doLayout();
+    const auto systems = measureSystems(score);
+    ASSERT_FALSE(systems.empty());
+    for (System* system : systems) {
+        const StaffLines* lines = system->firstMeasure()->staffLines(0);
+        const double dist = st(score)->lineDistance().val() * lines->spatium();
+        // A tonic on the bottom boundary has a diamond and a subscript below that line.
+        const double bottom = viewOn(score, system).heightLd() * dist + 2.0 * lines->spatium();
+        EXPECT_GE(system->page()->height(), lines->pagePos().y() + bottom + 2.0 * DPMM);
+    }
+    delete score;
+}
+
 TEST_F(Engraving_MeloStaffM8BandElisionTests, repeatedBeamedNotesStayNearTheirPrintedPitch)
 {
     // Replace a half note high in the wide two-hand frame by four eighths

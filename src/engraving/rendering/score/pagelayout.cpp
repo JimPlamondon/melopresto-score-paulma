@@ -42,6 +42,9 @@
 #include "dom/spacer.h"
 #include "dom/spannermap.h"
 #include "dom/staff.h"
+#include "dom/stafflines.h"
+#include "melo/melobridge.h"
+#include "melo/melochange.h"
 #include "dom/staffvisibilityindicator.h"
 #include "dom/system.h"
 #include "dom/tremolosinglechord.h"
@@ -117,6 +120,83 @@ void PageLayout::positionPage(LayoutContext& ctx, Page* page)
     page->setPos(x, y);
 }
 
+// StaffLines owns the printed header and change symbols. Its layout box
+// describes the staff frame for spacing. Measure their overhang separately
+// for the sheet, so the added clearance does not spread adjacent staves.
+static RectF printedStaffBounds(const StaffLines* lines)
+{
+    RectF box = lines->pageBoundingRect();
+    const Measure* measure = lines->measure();
+    const System* system = measure->system();
+    const StaffType* type = lines->staff()->staffType(measure->tick());
+    if (!system || !type->isMelo()) {
+        return box;
+    }
+    const double sp = lines->spatium();
+    const staff_idx_t idx = lines->staffIdx();
+    // Allow for the tonic diamond, scale names and octave subscripts.
+    const double reach = std::max(1.3 * type->lineDistance().val(), 2.0) * sp;
+    const bool first = system->firstMeasure() == measure;
+    if (first) {
+        box.adjust(0.0, 0.0, 0.0, reach);
+    }
+
+    // A courtesy or mid-bar change can project outside the displayed
+    // frame. Use the same anchor and displayed coordinates as TDraw.
+    auto includeChange = [&](const melo::ChangeIndicator& model, const StaffType* displayed) {
+        const auto& view = displayed->meloFrameView(lines->score(), idx, system);
+        const double period = displayed->meloPeriodCents();
+        melo::PeriodicOrigins origins;
+        if (view.empty() || period <= 0.0 || !melo::periodicOrigins(displayed->meloStateJson(), origins)) {
+            return;
+        }
+        const double anchor = melo::changeAnchorPeriodCents(view, model, period, origins.doCentsAboveExtentLower,
+                                                            melo::systemNoteCents(system, idx, displayed));
+        const double top = lines->pagePos().y() + lines->pos().y();
+        auto includeRow = [&](double cents) {
+            const double y = top + displayed->meloYFromCents(cents, view) * sp;
+            box = box.united(RectF(box.left(), y - reach, box.width(), 2.0 * reach));
+        };
+        auto includePoint = [&](const melo::ChangePoint& point) {
+            includeRow(anchor + (point.periodOffset + point.ordinate) * period);
+        };
+        if (std::find(model.kinds.begin(), model.kinds.end(), u"scale") != model.kinds.end()) {
+            // Repeated scale stacks are drawn only within the visible bands.
+            includeRow(view.topCents());
+            includeRow(view.bottomCents());
+        } else {
+            for (const auto& stack : model.dotStacks) {
+                if (!stack.members.empty()) {
+                    includePoint(stack.members.front());
+                }
+            }
+            for (const auto& point : model.tonicIndicators) {
+                includePoint(point);
+            }
+        }
+        for (const auto& arrow : model.arrows) {
+            includePoint(arrow.from);
+            includePoint(arrow.to);
+        }
+    };
+    melo::ChangeIndicator start;
+    const StaffType* displayed = nullptr;
+    if (!first && melo::midSystemChangeIndicator(measure, idx, start, &displayed) && displayed) {
+        includeChange(start, displayed);
+    }
+    for (const auto* carrier : melo::changeCarriers(measure, idx)) {
+        melo::ChangeIndicator mid;
+        if (melo::midBarChangeIndicator(carrier, mid)) {
+            includeChange(mid, type);
+        }
+    }
+    melo::ChangeIndicator end;
+    if (melo::courtesyChangeIndicator(measure, idx, end, &displayed) && displayed) {
+        includeChange(end, displayed);
+    }
+    return box;
+}
+
 // A single system is indivisible. The normal page breaker can move it
 // to an empty sheet but cannot make it fit there. Check the final ink
 // after cross-staff layout, before the page index and print clip are built.
@@ -144,7 +224,7 @@ static void fitMeloPage(LayoutContext& ctx, Page* page)
             || e->explicitParent() == page) {
             return;
         }
-        const RectF box = e->pageBoundingRect();
+        const RectF box = e->isStaffLines() ? printedStaffBounds(static_cast<const StaffLines*>(e)) : e->pageBoundingRect();
         if (box.isValid()) {
             ink = ink.united(box);
         }
