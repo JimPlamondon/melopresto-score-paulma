@@ -1563,11 +1563,9 @@ const StaffType::MeloFrameView& StaffType::meloFrameView(const Score* score, sta
         return meloWholeFrameView(score, staffIdx);
     }
     if (!meloElisionActive(score, staffIdx, system)) {
-        // Owner decision 2026-09-12 (1a): with octave elision off, a staff
-        // with more than one state section shows, on each system, the union
-        // of exactly the sections that system contains, Do-line anchored
-        // within the system, never the whole piece's union. A staff with one
-        // state keeps the whole-piece frame, bit for bit.
+        // With octave elision off, a staff with multiple state sections
+        // uses the union of the sections in each system, anchored to that
+        // system's Do line. A staff with one state uses the whole-piece frame.
         if (meloSectionTypes(score, staffIdx).size() <= 1) {
             return meloWholeFrameView(score, staffIdx);
         }
@@ -1645,12 +1643,9 @@ const StaffType::MeloFrameView& StaffType::meloSystemUnionFrameView(const Score*
     if (m_meloFrameFrozen && found != m_meloFrameViews.end()) {
         return found->second;
     }
-    // Owner decision 2026-09-14 (S3): a section contributes only the rows its
-    // notes on THIS system need: the Kernel frame of that note slice with the
-    // section's extent fitted to the slice, never its whole written range.
-    // A change indicator drawn on this system then extends only this
-    // system's frame (rule 7b per system, against the indicator's displayed
-    // state), and its Do row is chosen next to this system's notes.
+    // Fit each section's Kernel frame to just its notes in this system.
+    // A change indicator extends only the system where it is drawn, using
+    // the state it displays. Its Do row is chosen near that system's notes.
     const Staff* staff = score->staff(staffIdx);
     const std::vector<const StaffType*> types = meloSectionTypes(score, staffIdx, system);
     String key = u"union:";
