@@ -2407,9 +2407,15 @@ static void verifySourceHeaders(MasterScore* score, const QString& damage)
             if (firstVisible) {
                 double generator = 0, periodWidth = 0;
                 ASSERT_TRUE(melo::staffMetrics(type->meloStateJson(), generator, periodWidth));
-                EXPECT_EQ(tuning[0].text, String(u"M5= %1¢").arg(String::number(generator, 1)));
+                const String tuningLabel = String(u"M5= %1¢").arg(String::number(generator, 1));
+                EXPECT_EQ(tuning[0].text, tuningLabel);
                 EXPECT_NEAR(tuning[0].rect.top(), yFor(view.topCents()) - 1.2 * sp, 1e-6);
-                EXPECT_NEAR(tuning[0].rect.left(), right - geometry.clefRx - 2 * geometry.indicatorW, 1e-6);
+                Font tuningFont(u"Edwin", Font::Type::Text);
+                tuningFont.setPointSizeF(10.0 * sp / lines->defaultSpatium());
+                const RectF tuningInk = FontMetrics(tuningFont).boundingRect(tuningLabel);
+                const double tuningLeft = std::min(right - geometry.clefRx - 2 * geometry.indicatorW,
+                                                   lines->pos().x() - 0.35 * sp - tuningInk.right());
+                EXPECT_NEAR(tuning[0].rect.left(), tuningLeft, 1e-6);
             }
             firstVisible = false;
         }
