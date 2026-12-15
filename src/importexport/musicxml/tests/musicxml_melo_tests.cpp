@@ -2328,7 +2328,7 @@ static void verifySourceHeaders(MasterScore* score, const QString& damage)
             ASSERT_TRUE(melo::periodicOrigins(type->meloStateJson(), origins));
             const auto geometry = type->meloHeaderGeometry(sp, score->style().defaultSpatium(), &view);
             const double height = period / StaffType::MELO_CENTS_PER_LINE_DISTANCE * dist;
-            const double width = 2.0 * geometry.clefRx;
+            const double width = geometry.clefRx;
             const double right = lines->pos().x() - 0.3 * sp;
             auto yFor = [&](double cents) { return lines->pos().y() + type->meloYFromCents(cents, view) * sp; };
             std::vector<RectF> expectedPaths;
