@@ -34,8 +34,12 @@ function(setup_melo_bridge target)
     endif()
 
     set(MELO_BRIDGE_LIB "${MELO_WORKSPACE}/target/release/libmelo_musescore_bridge.a")
+    # score-tls brings in the TLS-paired Jammer link (score_host/score_link):
+    # the opt-in authenticated transport the Jammer link requires in every
+    # build, including the store profile (req. g — the link must still work
+    # there; only cloud/update/crash modules are store-profile-conditional).
     execute_process(
-        COMMAND ${CARGO_EXECUTABLE} build --locked --release -p melo-musescore-bridge
+        COMMAND ${CARGO_EXECUTABLE} build --locked --release -p melo-musescore-bridge --features score-tls
         WORKING_DIRECTORY ${MELO_WORKSPACE}
         RESULT_VARIABLE MELO_CARGO_RESULT
         OUTPUT_VARIABLE MELO_CARGO_OUT
