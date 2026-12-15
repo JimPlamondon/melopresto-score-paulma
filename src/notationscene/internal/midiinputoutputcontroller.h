@@ -57,6 +57,12 @@ public:
 
     void init();
 
+    /// Opt-in only (security review #27): nothing listens on the Jammer
+    /// link's UDP port until this is explicitly turned on, and it is off by
+    /// default. Safe to call repeatedly with the same value.
+    void setNativeLinkEnabled(bool enabled);
+    bool nativeLinkEnabled() const { return m_nativeLinkEnabled; }
+
 private:
     void checkInputConnection();
     void checkOutputConnection();
@@ -65,7 +71,9 @@ private:
                          const muse::midi::MidiDeviceList& availableDevices, const std::function<muse::Ret(
                                                                                                      const
                                                                                                      muse
-                                                                                                     ::midi::MidiDeviceID&)>&
+                                                                                                     ::
+                                                                                                     midi
+                                                                                                     ::MidiDeviceID&)>&
                          connectCallback);
 
     void onMidiEventReceived(const muse::midi::tick_t tick, const muse::midi::Event& event);
@@ -103,5 +111,7 @@ private:
     std::deque<quint16> m_nativeRecentOrder;
     std::deque<UmpCommand> m_nativeSentHistory;
     INotationMidiInputPtr m_nativeNotationInput;
+    bool m_nativeLinkEnabled = false;
+    bool m_nativeSignalsConnected = false;
 };
 }

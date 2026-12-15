@@ -38,7 +38,10 @@ using namespace muse::midi;
 
 void MidiInputOutputController::init()
 {
-    startNativeLink();
+    // The Jammer link no longer starts here: security review #27 found this
+    // listener always-on at startup, unauthenticated, on every interface.
+    // It now only starts when setNativeLinkEnabled(true) is called, which is
+    // off by default and is the hook the "enable Jammer link" setting calls.
     if (!midiConfiguration()->midiPortIsAvalaible()) {
         return;
     }
@@ -212,15 +215,36 @@ void appendCommand(QByteArray& packet, int code, int data, const QByteArray& pay
 }
 }
 
+void MidiInputOutputController::setNativeLinkEnabled(bool enabled)
+{
+    if (enabled == m_nativeLinkEnabled) {
+        return;
+    }
+    if (enabled) {
+        m_nativeLinkEnabled = true;
+        startNativeLink();
+    } else {
+        resetNativeLink(QString(), /*notify*/ false);
+        m_nativeTimer.stop();
+        m_nativeSocket.close();
+        m_nativeLinkEnabled = false;
+        LOGI() << "Native Jammer-to-Score link disabled; no longer listening.";
+    }
+}
+
 void MidiInputOutputController::startNativeLink()
 {
     if (!m_nativeSocket.bind(QHostAddress::AnyIPv4, NATIVE_SCORE_PORT)) {
         LOGE() << "Cannot listen for native Jammer on UDP port " << NATIVE_SCORE_PORT << ": " << m_nativeSocket.errorString();
+        m_nativeLinkEnabled = false;
         return;
     }
     m_nativeClock.start();
-    QObject::connect(&m_nativeSocket, &QUdpSocket::readyRead, &m_nativeSocket, [this]() { receiveNativeDatagram(); });
-    QObject::connect(&m_nativeTimer, &QTimer::timeout, &m_nativeTimer, [this]() { nativeLinkTick(); });
+    if (!m_nativeSignalsConnected) {
+        QObject::connect(&m_nativeSocket, &QUdpSocket::readyRead, &m_nativeSocket, [this]() { receiveNativeDatagram(); });
+        QObject::connect(&m_nativeTimer, &QTimer::timeout, &m_nativeTimer, [this]() { nativeLinkTick(); });
+        m_nativeSignalsConnected = true;
+    }
     m_nativeTimer.start(10);
     LOGI() << "Native Jammer-to-Score input listening on UDP port " << NATIVE_SCORE_PORT;
 }
