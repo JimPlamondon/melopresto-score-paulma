@@ -46,3 +46,19 @@ kernel calls and inspect the handle passed to each receive.
 | Second frame on that link | One more receive with the same handle and no further open |
 | Stop and pair again | Close the old handle once, then open a new session on the next link's first frame |
 | Open fails, or returns zero or a negative handle | Show a warning, stop polling, close the transport and make no receive call |
+
+## Check the captured files
+
+In Terminal on the Mac, save the two DNS-SD outputs as `browse.log` and
+`ptr.log`. Use the default Jammer layout and the blank fixture above. After
+the three presses, save the resulting score as an uncompressed `.mscx`.
+From the repository root run
+
+```sh
+python3 tools/melo/check_jammer_lan.py "$(hostname)" browse.log ptr.log captured.mscx
+```
+
+The check requires a matching browse result and PTR, then counts note onsets
+without counting tie continuations. Ri₀ and Me₀ must have distinct native
+coordinates even though both map to MIDI pitch 63. Verify the matching code
+and staff-ready message on the phone during the test.
