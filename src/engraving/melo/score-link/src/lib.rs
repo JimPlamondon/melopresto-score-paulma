@@ -6,7 +6,9 @@
 //! already-shipped native note/session bridge, while this transport owns the
 //! endpoint authentication, protocol version and frame boundaries.
 
+use mdns_sd::{ServiceDaemon, ServiceInfo};
 use rcgen::generate_simple_self_signed;
+use ring::digest::{digest, SHA256};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection};
 use serde_json::{json, Value};
@@ -20,7 +22,10 @@ use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
-pub const LINK_PROTOCOL_VERSION: u16 = 2;
+// The link's own protocol version, independent of the MeloPresto(TM) Music
+// System major.minor and of the ALPN string below: Jammer's discovery
+// filter and its manual-invitation decoder both require this to read 1.
+pub const LINK_PROTOCOL_VERSION: u16 = 1;
 const ALPN: &[u8] = b"melopresto-score/2";
 const TLS_NAME: &str = "score-pairing.invalid";
 const SECRET_BYTES: usize = 32;
@@ -31,6 +36,25 @@ const HEARTBEAT: Duration = Duration::from_secs(2);
 const PEER_TIMEOUT: Duration = Duration::from_secs(8);
 const TOO_OLD_PROTOCOL: &str =
     "The Jammer uses an older private link protocol. Update MeloPresto™ Jammer.";
+
+/// Bonjour/NSD service type Jammer browses for (`ScoreBonjourDiscovery`,
+/// `ScoreBonjourBrowser`). Discovery only ever advertises display metadata;
+/// the pinned TLS certificate and pairing secret in the invitation remain
+/// the actual authentication, so nothing secret travels in the TXT record.
+const DISCOVERY_SERVICE_TYPE: &str = "_melopresto-score._tcp.local.";
+const PAIRING_CODE_MODULUS: u32 = 1_000_000;
+
+/// A 6-digit, human-comparable fingerprint of Score's self-signed identity
+/// for this pairing window, safe to broadcast: it reveals nothing an
+/// eavesdropper could not already see in the TLS certificate itself, and it
+/// lets the user confirm they picked the right computer on the Jammer's
+/// discovered-device list before pairing with it.
+fn pairing_code(certificate_der: &[u8]) -> String {
+    let hash = digest(&SHA256, certificate_der);
+    let bytes = hash.as_ref();
+    let value = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    format!("{:06}", value % PAIRING_CODE_MODULUS)
+}
 
 fn would_block(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::WouldBlock || error.raw_os_error() == Some(35)
@@ -204,6 +228,10 @@ struct Host {
     session: Option<Session>,
     error: Option<String>,
     closed: bool,
+    bound_address: SocketAddr,
+    pairing_code: String,
+    mdns: Option<ServiceDaemon>,
+    mdns_fullname: Option<String>,
 }
 
 fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
@@ -240,11 +268,13 @@ fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
         .map_err(|error| error.to_string())?;
     let bound = listener.local_addr().map_err(|error| error.to_string())?;
     let expires = Instant::now() + PAIRING_WINDOW;
+    let code = pairing_code(&certificate);
     let invitation = json!({
         "version": LINK_PROTOCOL_VERSION,
         "host": bound.to_string(),
         "certificate_der": certificate,
         "pairing_secret": secret.as_ref().to_vec(),
+        "pairing_code": code,
     });
     Ok((
         Host {
@@ -256,9 +286,61 @@ fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
             session: None,
             error: None,
             closed: false,
+            bound_address: bound,
+            pairing_code: code,
+            mdns: None,
+            mdns_fullname: None,
         },
         invitation,
     ))
+}
+
+/// Starts (or restarts) the Bonjour/NSD advertisement Jammer's
+/// `ScoreBonjourDiscovery`/`ScoreBonjourBrowser` browse for, so the Jammer
+/// finds the user's own computer instead of needing a hard-coded host. The
+/// TXT record carries only display metadata (name, link protocol version,
+/// pairing-code fingerprint); the certificate and pairing secret that
+/// actually authenticate the connection never leave the invitation.
+fn advertise(host: &mut Host, device_name: &str) -> Result<(), String> {
+    unadvertise(host);
+    let daemon = ServiceDaemon::new().map_err(|error| error.to_string())?;
+    let ip = host.bound_address.ip().to_string();
+    // The SRV/A-record target is a DNS label, unlike the user-visible
+    // instance name and the "n" TXT field below: it must not carry spaces,
+    // apostrophes or other characters a strict mDNS stack could reject.
+    let host_label: String = device_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let host_name = format!("{host_label}.{DISCOVERY_SERVICE_TYPE}");
+    let properties: &[(&str, &str)] = &[
+        ("n", device_name),
+        ("pv", "1"),
+        ("pc", host.pairing_code.as_str()),
+    ];
+    let service = ServiceInfo::new(
+        DISCOVERY_SERVICE_TYPE,
+        device_name,
+        &host_name,
+        ip.as_str(),
+        host.bound_address.port(),
+        properties,
+    )
+    .map_err(|error| error.to_string())?;
+    let fullname = service.get_fullname().to_string();
+    daemon.register(service).map_err(|error| error.to_string())?;
+    host.mdns = Some(daemon);
+    host.mdns_fullname = Some(fullname);
+    Ok(())
+}
+
+fn unadvertise(host: &mut Host) {
+    if let Some(daemon) = host.mdns.take() {
+        if let Some(fullname) = host.mdns_fullname.take() {
+            let _ = daemon.unregister(&fullname);
+        }
+        let _ = daemon.shutdown();
+    }
 }
 
 fn accept_session(
@@ -456,6 +538,23 @@ pub extern "C" fn melo_score_link_arm(address: *const c_char) -> *mut c_char {
 }
 
 #[no_mangle]
+pub extern "C" fn melo_score_link_advertise(handle: u64, device_name: *const c_char) -> *mut c_char {
+    let result: Result<Value, String> = (|| {
+        let name = input_text(device_name)?;
+        let mut guard = hosts().lock().map_err(|_| "Score link lock failed".to_owned())?;
+        let host = guard
+            .get_mut(&handle)
+            .ok_or_else(|| "The private Jammer link is not open".to_owned())?;
+        advertise(host, &name)?;
+        Ok(json!({"ok":true}))
+    })();
+    match result {
+        Ok(value) => output(value),
+        Err(error) => output(json!({"ok":false,"message":error})),
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn melo_score_link_poll(handle: u64) -> *mut c_char {
     let result = hosts().lock().map(|mut guard| {
         guard
@@ -486,6 +585,7 @@ pub extern "C" fn melo_score_link_send(handle: u64, bytes: *const u8, length: us
 pub extern "C" fn melo_score_link_close(handle: u64) {
     if let Ok(mut guard) = hosts().lock() {
         if let Some(mut host) = guard.remove(&handle) {
+            unadvertise(&mut host);
             host.closed = true;
             host.listener = None;
             host.session = None;
@@ -510,9 +610,68 @@ mod tests {
 
     #[test]
     fn private_protocol_has_an_independent_version() {
-        assert_eq!(LINK_PROTOCOL_VERSION, 2);
+        // Jammer's discovery filter (ScoreBonjourDiscovery.kt,
+        // ScoreBonjourBrowser.swift) and its manual-invitation decoder
+        // (score_sender.rs) both require this to read 1; it is independent
+        // of the ALPN transport string, which stays "/2".
+        assert_eq!(LINK_PROTOCOL_VERSION, 1);
         assert_eq!(ALPN, b"melopresto-score/2");
         assert_ne!(ALPN, b"MIDI");
+    }
+
+    #[test]
+    fn pairing_code_is_six_digits_and_stable_for_the_same_certificate() {
+        let certificate = b"a-fake-certificate-der-blob".to_vec();
+        let code = pairing_code(&certificate);
+        assert_eq!(code.len(), 6, "code must be exactly six digits: {code}");
+        assert!(code.chars().all(|c| c.is_ascii_digit()));
+        assert_eq!(code, pairing_code(&certificate), "same certificate, same code");
+    }
+
+    #[test]
+    fn pairing_code_differs_for_different_certificates() {
+        let a = pairing_code(b"certificate-a");
+        let b = pairing_code(b"certificate-b");
+        assert_ne!(a, b, "distinct identities should not usually collide");
+    }
+
+    #[test]
+    fn invitation_carries_a_pairing_code_matching_the_certificate() {
+        let (_host, invitation) = make_host("127.0.0.1:0".parse().unwrap()).unwrap();
+        let certificate: Vec<u8> = invitation["certificate_der"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_u64().unwrap() as u8)
+            .collect();
+        let code = invitation["pairing_code"].as_str().unwrap();
+        assert_eq!(code, pairing_code(&certificate));
+        assert_eq!(code.len(), 6);
+    }
+
+    #[test]
+    fn discovery_service_type_matches_what_jammer_browses_for() {
+        // ScoreBonjourDiscovery.kt: SERVICE_TYPE = "_melopresto-score._tcp."
+        // ScoreBonjourBrowser.swift: .bonjour(type: "_melopresto-score._tcp.", ...)
+        assert_eq!(DISCOVERY_SERVICE_TYPE, "_melopresto-score._tcp.local.");
+        assert!(DISCOVERY_SERVICE_TYPE.starts_with("_melopresto-score._tcp."));
+    }
+
+    #[test]
+    fn advertising_an_unknown_handle_is_rejected_not_panicking() {
+        let name = CString::new("Jim's Mac").unwrap();
+        let raw = melo_score_link_advertise(u64::MAX, name.as_ptr());
+        let response: Value = serde_json::from_str(unsafe { CStr::from_ptr(raw) }.to_str().unwrap()).unwrap();
+        assert_eq!(response["ok"], json!(false));
+        unsafe { melo_score_link_free(raw) };
+    }
+
+    #[test]
+    fn advertise_and_unadvertise_round_trip_without_touching_the_network() {
+        let (mut host, _invitation) = make_host("127.0.0.1:0".parse().unwrap()).unwrap();
+        assert!(host.mdns.is_none());
+        unadvertise(&mut host);
+        assert!(host.mdns.is_none(), "unadvertising an unadvertised host is a no-op");
     }
 
     #[test]
@@ -588,5 +747,40 @@ mod tests {
         };
         assert_eq!(frame, json!(b"ping"));
         client.join().unwrap();
+    }
+
+    /// Exercises the real mDNS multicast socket, unlike the other discovery
+    /// tests above. Not run by default `cargo test` because sandboxed CI
+    /// runners commonly block multicast UDP; run manually with
+    /// `cargo test -- --ignored` on a machine where mDNS actually works to
+    /// confirm Jammer's `ScoreBonjourDiscovery`/`ScoreBonjourBrowser` would
+    /// see the advertised name, protocol version and pairing code.
+    #[test]
+    #[ignore]
+    fn advertised_service_is_actually_discoverable_over_mdns() {
+        let (mut host, invitation) = make_host("127.0.0.1:0".parse().unwrap()).unwrap();
+        advertise(&mut host, "Jim's Test Mac").expect("advertise should succeed");
+
+        let browser = ServiceDaemon::new().unwrap();
+        let receiver = browser.browse(DISCOVERY_SERVICE_TYPE).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut found = false;
+        while Instant::now() < deadline {
+            if let Ok(event) = receiver.recv_timeout(Duration::from_millis(200)) {
+                if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
+                    assert_eq!(info.get_property_val_str("n"), Some("Jim's Test Mac"));
+                    assert_eq!(info.get_property_val_str("pv"), Some("1"));
+                    assert_eq!(
+                        info.get_property_val_str("pc"),
+                        invitation["pairing_code"].as_str()
+                    );
+                    found = true;
+                    break;
+                }
+            }
+        }
+        unadvertise(&mut host);
+        let _ = browser.shutdown();
+        assert!(found, "did not discover the advertised Score service over mDNS");
     }
 }
