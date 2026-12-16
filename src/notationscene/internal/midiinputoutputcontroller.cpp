@@ -279,7 +279,9 @@ void MidiInputOutputController::startNativeLink()
         m_nativeLinkEnabled = false;
         return;
     }
-    const QString deviceName = QHostInfo::localHostName();
+    // macOS can return a qualified name. mdns-sd treats dots as label separators.
+    const QString hostLabel = QHostInfo::localHostName().section(QLatin1Char('.'), 0, 0);
+    const QString deviceName = hostLabel.isEmpty() ? QStringLiteral("MeloPresto™ Score") : hostLabel;
     const QString pairingCode = invitation.value("pairing_code").toString();
     {
         char* advertised = melo_score_link_advertise(m_nativeTransportHandle, deviceName.toUtf8().constData());
