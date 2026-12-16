@@ -25,6 +25,7 @@
 #include "engraving/melo/melobridge.h"
 #include "engraving/melo/melo_score_link.h"
 
+#include <QHostInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -278,6 +279,19 @@ void MidiInputOutputController::startNativeLink()
         m_nativeLinkEnabled = false;
         return;
     }
+    const QString deviceName = QHostInfo::localHostName();
+    const QString pairingCode = invitation.value("pairing_code").toString();
+    {
+        char* advertised = melo_score_link_advertise(m_nativeTransportHandle, deviceName.toUtf8().constData());
+        if (advertised) {
+            const QJsonObject advertisedReply = QJsonDocument::fromJson(QByteArray(advertised)).object();
+            melo_score_link_free(advertised);
+            if (!advertisedReply.value("ok").toBool()) {
+                LOGW() << "Could not advertise the Jammer link on the local network: "
+                       << advertisedReply.value("message").toString();
+            }
+        }
+    }
 
     auto* dialog = new QDialog;
     m_nativePairingDialog = dialog;
@@ -285,16 +299,22 @@ void MidiInputOutputController::startNativeLink()
     dialog->setWindowTitle(QStringLiteral("Pair MeloPresto™ Jammer"));
     auto* layout = new QVBoxLayout(dialog);
     auto* label = new QLabel(QStringLiteral(
-                                 "Copy this one-use invitation from MeloPresto™ Score on your computer into MeloPresto™ Jammer."), dialog);
+                                 "Your computer (\"%1\") is now discoverable by MeloPresto™ Jammer on your local network. "
+                                 "On Jammer, choose your computer from the list and confirm it shows the code below, then "
+                                 "copy this one-use invitation from your computer into MeloPresto™ Jammer.").arg(deviceName), dialog);
     label->setWordWrap(true);
     layout->addWidget(label);
+    auto* codeLabel = new QLabel(QStringLiteral("Confirm this code on MeloPresto™ Jammer: %1").arg(
+                                     pairingCode.isEmpty() ? QStringLiteral("(unavailable)") : pairingCode), dialog);
+    codeLabel->setAccessibleName(QStringLiteral("Jammer pairing confirmation code"));
+    layout->addWidget(codeLabel);
     auto* code = new QPlainTextEdit(dialog);
     code->setReadOnly(true);
     code->setAccessibleName(QStringLiteral("One-use Jammer invitation"));
     code->setPlainText(QString::fromLatin1(QJsonDocument(invitation).toJson(QJsonDocument::Compact)
                                            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals)));
     layout->addWidget(code);
-    dialog->resize(560, 260);
+    dialog->resize(560, 280);
     dialog->show();
     if (!m_nativeSignalsConnected) {
         QObject::connect(&m_nativeTimer, &QTimer::timeout, &m_nativeTimer, [this]() { nativeLinkTick(); });
