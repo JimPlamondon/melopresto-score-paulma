@@ -76,8 +76,7 @@ private:
                                                                                                      midi
                                                                                                      ::
                                                                                                      MidiDeviceID
-                                                                                                     &)>
-                         &
+                                                                                                     &)>&
                          connectCallback);
 
     void onMidiEventReceived(const muse::midi::tick_t tick, const muse::midi::Event& event);
