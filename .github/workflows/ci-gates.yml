@@ -81,6 +81,21 @@ jobs:
           path: melo-kernel
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.os != 'macOS'
+      - name: Install stable Rust with retries on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # Hosted macOS occasionally fails DNS lookup for static.rust-lang.org.
+          # Retry only provisioning. A failed build or test is always fatal.
+          for attempt in 1 2 3; do
+            if rustup toolchain install stable --profile minimal --no-self-update; then
+              rustup default stable
+              break
+            fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep "$((attempt * 15))"
+          done
       - name: Verify Kernel revision, bridge inputs and version
         shell: bash
         run: |
