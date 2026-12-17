@@ -18,11 +18,15 @@ bash buildscripts/packaging/store/check-store-linkage.sh build.store-msix
 cmake --build $build
 cmake --install $build
 
-$exe = Join-Path $stage 'bin/MuseScoreStudio.exe'
-if (-not (Test-Path $exe -PathType Leaf)) { throw "Expected installed score executable: $exe" }
-bash tools/check-store-profile.sh build.store-msix build.store-msix/stage/bin/MuseScoreStudio.exe
+# The Windows executable uses the engine major, independent of package version.
+$executables = @(Get-ChildItem (Join-Path $stage 'bin') -File |
+    Where-Object { $_.Name -match '^MuseScore[0-9]+\.exe$' })
+if ($executables.Count -ne 1) { throw 'Expected exactly one installed MuseScore engine executable' }
+$exe = $executables[0]
+$relativeExe = "bin\$($exe.Name)"
+bash tools/check-store-profile.sh build.store-msix "build.store-msix/stage/bin/$($exe.Name)"
 bash buildscripts/packaging/store/check-staged-package.sh build.store-msix/stage
-& $exe --long-version
+& $exe.FullName --long-version
 Copy-Item LICENSE.txt (Join-Path $stage 'LICENSE.txt')
 
 $assets = Join-Path $stage 'Assets'
@@ -38,7 +42,7 @@ try {
 } finally { $image.Dispose() }
 
 $template = Get-Content buildscripts/packaging/store/AppxManifest.xml.in -Raw
-$template.Replace('@VERSION@', "$version.0") | Set-Content (Join-Path $stage 'AppxManifest.xml') -Encoding utf8NoBOM
+$template.Replace('@VERSION@', "$version.0").Replace('@EXECUTABLE@', $relativeExe) | Set-Content (Join-Path $stage 'AppxManifest.xml') -Encoding utf8NoBOM
 $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
 $makeappx = Get-ChildItem $sdk -Filter MakeAppx.exe -Recurse |
     Where-Object { $_.Directory.Name -eq 'x64' } |
@@ -51,8 +55,8 @@ $manifestPath = Join-Path $build 'unpacked/AppxManifest.xml'
 [xml]$manifest = Get-Content $manifestPath -Raw
 if ($manifest.Package.Identity.Version -ne "$version.0" -or
     $manifest.Package.Identity.ProcessorArchitecture -ne 'x64' -or
-    $manifest.Package.Applications.Application.Executable -ne 'bin\MuseScoreStudio.exe' -or
-    (-not (Test-Path (Join-Path $build 'unpacked/bin/MuseScoreStudio.exe'))) -or
+    $manifest.Package.Applications.Application.Executable -ne $relativeExe -or
+    (-not (Test-Path (Join-Path (Join-Path $build 'unpacked') $relativeExe))) -or
     (Test-Path (Join-Path $build 'unpacked/AppxSignature.p7x'))) {
     throw 'Extracted MSIX failed identity, payload, or unsigned-candidate checks'
 }

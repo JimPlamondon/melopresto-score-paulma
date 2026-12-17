@@ -15,7 +15,7 @@
   </Dependencies>
   <Resources><Resource Language="en-us"/></Resources>
   <Applications>
-    <Application Id="Score" Executable="bin\MuseScoreStudio.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="Score" Executable="@EXECUTABLE@" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="MeloPresto Score (CI candidate)" Description="MeloPresto Score notation editor"
                           Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" BackgroundColor="transparent"/>
     </Application>
