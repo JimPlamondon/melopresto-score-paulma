@@ -72,8 +72,7 @@ jobs:
       shell: bash
       run: |
         pin=.github/melo-kernel.sha
-        ref="$(cat "$pin")"
-        if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]] || ! printf '%s\n' "$ref" | cmp -s - "$pin"; then
+        if ! IFS= read -r ref < "$pin" || [[ ! "$ref" =~ ^[0-9a-f]{40}$ || $(wc -c < "$pin") -ne 41 ]]; then
           echo "::error::Expected one lowercase 40-hex Kernel commit followed by LF"
           exit 1
         fi
