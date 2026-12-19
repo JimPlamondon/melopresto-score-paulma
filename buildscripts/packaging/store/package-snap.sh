@@ -25,11 +25,23 @@ binary="$appdir/bin/mscoreportable"
 test -x "$binary"
 bash tools/check-store-profile.sh "$build" "$binary"
 
+# linuxdeploy's automatic AppDir discovery expects an FHS "usr/bin" etc.
+# layout plus a desktop file and icon at the AppDir root, but our portable
+# install is flat (bin/, share/, ...). Bridge the two conventions the same
+# way upstream's "ninja_build.sh -t appimage" target does, or linuxdeploy
+# finds nothing to bundle and linuxdeploy-plugin-qt fails with
+# "Could not find Qt modules to deploy".
+ln -sf . "$appdir/usr"
+desktop="org.musescore.MuseScoreportable.desktop"
+icon="mscoreportable.png"
+cp "$appdir/share/applications/$desktop" "$appdir/$desktop"
+cp "$appdir/share/icons/hicolor/128x128/apps/$icon" "$appdir/$icon"
+
 # Reuse the existing runtime-dependency staging, not AppImage assembly or
 # self-update. Build runner only: AppImage binaries are not shipped.
 env -u UPDATE_INFORMATION APPIMAGE_EXTRACT_AND_RUN=1 MELO_APPDIR_ONLY=1 \
     bash buildscripts/ci/linux/tools/make_appimage.sh "$appdir" unused.AppImage x86_64
-rm -f "$appdir/AppRun" "$appdir/bin/portable-utils"
+rm -f "$appdir/AppRun" "$appdir/bin/portable-utils" "$appdir/usr" "$appdir/$desktop" "$appdir/$icon"
 bash buildscripts/packaging/store/check-staged-package.sh "$appdir"
 mkdir -p "$appdir/meta/gui"
 cp LICENSE.txt "$appdir/LICENSE.txt"
