@@ -8,6 +8,7 @@ MeloPresto Score is a desktop notation editor for the MeloPresto Music System, b
 | Find Jammer, MeloSinger, MeloPresto Synth, or the format converters | [MeloPresto Alpha repository](https://github.com/MeloPresto-LLC/melopresto-alpha) and [Alpha wiki](https://github.com/MeloPresto-LLC/melopresto-alpha/wiki) |
 | Report a Score problem or propose a patch | [Support](SUPPORT.md) and [Contributing](CONTRIBUTING.md) |
 | Report a vulnerability privately | [Security](SECURITY.md) |
+| Branching, signed tags, and release channels | [Release process](docs/RELEASE.md) |
 
 ## Get the code
 
@@ -16,7 +17,7 @@ git clone --branch melo/main https://github.com/MeloPresto-LLC/melopresto-score.
 cd melopresto-score
 ```
 
-The source depends on the MeloPresto Core library in the public Alpha repository. The [build guide](docs/SCORE-DEVELOPMENT.md) gives the exact Score and Core commits used in the hosted macOS check, and distinguishes that candidate from this branch.
+Score builds against the public MeloPresto Kernel revision in [kernel-pin.json](kernel-pin.json). Follow the [build guide](docs/SCORE-DEVELOPMENT.md) to fetch and verify it.
 
 ## Where things live
 
@@ -30,4 +31,4 @@ The source depends on the MeloPresto Core library in the public Alpha repository
 
 ## License and upstream
 
-Score is a fork of MuseScore Studio. See [LICENSE.txt](LICENSE.txt); included fonts and third-party components retain their own license notices. Issues specific to this fork belong in [MeloPresto Alpha Issues](https://github.com/MeloPresto-LLC/melopresto-alpha/issues), not in the upstream MuseScore tracker.
+Score is a fork of MuseScore Studio. See [LICENSE.txt](LICENSE.txt); included fonts and third-party components retain their own license notices. Issues specific to this fork belong in [this repository's issues](https://github.com/MeloPresto-LLC/melopresto-score/issues), not in the upstream MuseScore tracker.
